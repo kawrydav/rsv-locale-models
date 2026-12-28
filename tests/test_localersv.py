@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from localersv import data, er_revisions, holiday, hospitals, hub_pr, model, weekly
+from localersv import data, er_revisions, er_share, holiday, hospitals, hub_pr, model, weekly
 from localersv.corrections import NewestWeek
 from localersv.data import ADMISSIONS, ER, History
 from localersv.model import CLUES, Model, ridge
@@ -36,6 +36,7 @@ def fake_history(after=1.0):
     return History(pd.concat(rows))
 
 
+NO_ER = {k: v for k, v in SMALL.items() if k != "er_share"}
 HISTORY = fake_history()
 
 
@@ -107,7 +108,7 @@ def test_only_a_lone_implausible_drop_is_replaced():
 
 
 def test_submission_format():
-    t = build(SMALL, HISTORY.snapshot(REF))
+    t = build(NO_ER, HISTORY.snapshot(REF))
     assert list(t.columns) == ["reference_date", "target", "horizon", "location", "target_end_date", "output_type", "output_type_id", "value"]
     assert len(t) == 5 * 4 * 23 and set(t["target"]) == {"wk inc rsv hosp"} and t["value"].dtype == "int64"
     assert (t.groupby(["location", "horizon"])["output_type_id"].apply(list).map(lambda x: x == list(LEVELS))).all()
@@ -261,3 +262,32 @@ def test_the_er_correction_is_switched_on_and_uses_nothing_later():
     assert config["correction"]["er_visits"]
     a, b = (fake_history(k).snapshot(REF, NewestWeek(er_visits=True)).er for k in (1.0, 3.0))
     assert a.equals(b)
+
+
+def test_er_shares_are_added_without_changing_admissions(monkeypatch):
+    monkeypatch.setattr(er_share, "ROUNDS", 15)
+    s = HISTORY.snapshot(REF)
+    s.er = s.er.copy()
+    s.er.loc[s.er.index[-1], "36"] = np.nan                                 # New York has not reported
+    t, plain = build(SMALL, s), build(NO_ER, s)
+    assert (t[t["target"] == ADMISSIONS].reset_index(drop=True)["value"].astype(int) == plain["value"]).all()
+    er = t[t["target"] == ER]
+    assert set(er["location"]) == {"06", "42", "39", "US"} and len(er) == 4 * 4 * 23 and er["value"].between(0, 1).all()
+    middle = er[(er["output_type_id"] == .5) & (er["horizon"] == 0)].set_index("location")["value"].astype(float)
+    assert (middle / s.er.iloc[-1][middle.index]).between(.5, 2).all()
+
+
+def test_er_share_widening_and_no_look_ahead(monkeypatch):
+    monkeypatch.setattr(er_share, "ROUNDS", 15)
+    a, b = (er_share.ErShare().forecast(h.snapshot(REF, correction(CONFIG)), (0, 3)) for h in (HISTORY, fake_history(after=3.0)))
+    assert all(np.array_equal(a[k], b[k]) for k in a)
+    w = er_share.ErShare(widen=[1.5] * 4).forecast(HISTORY.snapshot(REF, correction(CONFIG)), (0, 3))["06"]
+    x, y = (np.log(q + er_share.TINY) for q in (a["06"], w))
+    assert np.allclose(y - y[:, 11:12], 1.5 * (x - x[:, 11:12]))
+
+
+def test_a_failed_er_forecast_does_not_stop_the_admissions(monkeypatch):
+    def broken(*args):
+        raise RuntimeError("no data")
+    monkeypatch.setattr(er_share.ErShare, "forecast", broken)
+    assert set(build(SMALL, HISTORY.snapshot(REF))["target"]) == {ADMISSIONS}

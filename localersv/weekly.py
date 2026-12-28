@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from .data import WEEK, History, Snapshot
+from .data import ADMISSIONS, ER, History, Snapshot, WEEK
 from .locales import CODES
 from .submission import EASTERN, ROOT, build, correction, current_round, deadline_day, due, file_name
 
@@ -29,8 +29,10 @@ def not_ready(snap: Snapshot) -> str | None:
 def problems(config: dict, snap: Snapshot, table: pd.DataFrame) -> list[str]:
     """Things worth a look, which should not stop the other locales' forecasts from being saved."""
     out, adm, er = [], snap.admissions, snap.er
+    if "er_share" in config and not (table["target"] == ER).any():
+        out.append("no ER visit forecast")
     for name, loc in CODES.items():
-        rows = table[(table["location"] == loc) & (table["output_type_id"] == 0.5)]
+        rows = table[(table["location"] == loc) & (table["output_type_id"] == 0.5) & (table["target"] == ADMISSIONS)]
         if rows.empty:
             out.append(f"{name}: no forecast")
             continue

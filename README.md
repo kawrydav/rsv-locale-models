@@ -1,6 +1,6 @@
 # RSV forecasts for US states
 
-Weekly forecasts of RSV hospital admissions for the [CDC RSV Forecast Hub](https://github.com/CDCgov/rsv-forecast-hub): every state, DC, Puerto
+Weekly forecasts of RSV hospital admissions, and of the share of ER visits that are for RSV, for the [CDC RSV Forecast Hub](https://github.com/CDCgov/rsv-forecast-hub): every state, DC, Puerto
 Rico and the US, for the current week and the next three, as 23 quantiles. Model name: `kawrydav-rsv26`. It is a sister of
 [covid-locale-models](https://github.com/kawrydav/covid-locale-models) and [flusight-locale-models](https://github.com/kawrydav/flusight-locale-models).
 
@@ -20,6 +20,8 @@ Rico and the US, for the current week and the next three, as 23 quantiles. Model
    - a **ridge regression** that learns weights from all places together; each place then moves away from them only as far as its own past supports;
    - **quantile trees** (LightGBM), one set per quantile, trained on all places together. They also see the weeks around Thanksgiving and Christmas.
 4. **The average** of the two, quantile by quantile, is the forecast.
+5. **ER visits** (`er_share.py`; optional for the hub): the same kind of average predicts the growth of the ER share from its own past alone
+   (since October 2022). States without a newest ER number are left out.
 
 We also tried learning from older or foreign data: ER visits since 2022, CDC's RSV-NET since 2018, US and Canadian lab tests, and clinic reports from
 Japan. With only a few months of admissions this helped a lot; once a full year was available, it made the forecasts worse, so none of it is used.
@@ -29,6 +31,9 @@ Japan. With only a few months of admissions this helped a lot; once a full year 
 Backtest using the data as released at each deadline, December 20, 2025 to December 19, 2026. Error (weighted interval score) relative to the hub's
 baseline, lower is better: **0.56** on the log scale and **0.56** on patient counts (hub ensemble: 0.62 and 0.73). For fall 2026 alone: 0.54 and 0.37
 (ensemble 0.54 and 0.37).
+
+ER visit share, same period: **0.50** (log) and **0.65** (hub ensemble: 0.58 and 0.83); for August to December 2026 0.42 and 0.51 (ensemble 0.38
+and 0.47).
 
 Expect live results to be worse: this is a backtest, and this version was chosen by looking at that year. The ranges are a little too narrow (the 95%
 range held the outcome 91% of the time).

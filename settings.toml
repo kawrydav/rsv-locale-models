@@ -31,3 +31,9 @@ first_week = "2024-11-09"   # the first full week in which all hospitals had to 
 summer_weight = 0.3         # June to August weeks count this much in training
 pull = 300.0                # how strongly a place's regression is held to the weights learned on all places
 min_weeks = 15
+
+# --- ER visit shares, the hub's optional second target (er_share.py); remove this section to stop sending them ---
+[er_share]
+seasonal = true
+summer_weight = 0.3
+widen = [1.0, 1.0, 1.0, 1.0]   # the ranges need no widening: over the past year the 50% range held 51%, the 95% range 94%
