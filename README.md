@@ -1,0 +1,56 @@
+# RSV forecasts for US states
+
+Weekly forecasts of RSV hospital admissions for the [CDC RSV Forecast Hub](https://github.com/CDCgov/rsv-forecast-hub): every state, DC, Puerto
+Rico and the US, for the current week and the next three, as 23 quantiles. Model name: `kawrydav-rsv26`. It is a sister of
+[covid-locale-models](https://github.com/kawrydav/covid-locale-models) and [flusight-locale-models](https://github.com/kawrydav/flusight-locale-models).
+
+**Status:** new. First forecast planned for the reference date 2027-01-02.
+
+## How the forecast works
+
+1. **Data.** The hub's own data file: weekly admissions (NHSN) and the share of ER visits that are for RSV (NSSP), with every past release.
+   Admissions are used from November 9, 2024, when all hospitals had to report; earlier numbers are partial.
+2. **The newest week.** The first number for a week is usually too low, because some hospitals report late. The CDC publishes how many have
+   reported and how many beds they have, so each number is multiplied by usual beds / beds reporting, also for the week before
+   (`hospitals.py`; past counts in `hospitals-reporting.csv`, from the copies of CDC's public domain NHSN data kept by Carnegie Mellon's Delphi
+   group). Without those counts, the typical past revision is used (`corrections.py`).
+3. **Two models** predict how much admissions will grow (on the log scale), from recent growth of admissions and ER visits in the state and the
+   country, their level, and the time of year (`model.py`):
+   - a **ridge regression** that learns weights from all places together; each place then moves away from them only as far as its own past supports;
+   - **quantile trees** (LightGBM), one set per quantile, trained on all places together. They also see the weeks around Thanksgiving and Christmas.
+4. **The average** of the two, quantile by quantile, is the forecast.
+
+We also tried learning from older or foreign data: ER visits since 2022, CDC's RSV-NET since 2018, US and Canadian lab tests, and clinic reports from
+Japan. With only a few months of admissions this helped a lot; once a full year was available, it made the forecasts worse, so none of it is used.
+
+## How good it is
+
+Backtest using the data as released at each deadline, December 20, 2025 to December 19, 2026. Error (weighted interval score) relative to the hub's
+baseline, lower is better: **0.56** on the log scale and **0.56** on patient counts (hub ensemble: 0.62 and 0.73). For fall 2026 alone: 0.54 and 0.37
+(ensemble 0.54 and 0.37).
+
+Expect live results to be worse: this is a backtest, and this version was chosen by looking at that year. The ranges are a little too narrow (the 95%
+range held the outcome 91% of the time).
+
+## Use
+
+Needs Python 3.11 or newer.
+
+    pip install -e ".[dev]"
+    python -m localersv update       # download the latest data
+    python -m localersv forecast     # write this week's file to forecasts/
+    pytest                           # run the tests
+
+## Weekly forecasts
+
+Every Wednesday, GitHub runs `python -m localersv weekly` a few times (`.github/workflows/weekly.yml`). Once the new data is out it saves a forecast to
+`forecasts/`, which is never changed afterwards, and sends it to the hub as a pull request from the fork named in `settings.toml`, before the 11 PM
+Eastern deadline. This needs a GitHub token with `public_repo` access, saved as the repository secret `RSV_PR_TOKEN`. When the hub moves a deadline,
+list it under `[deadlines]` in `settings.toml` and add runs on that day to the workflow.
+
+## Data and license
+
+- **Data:** the RSV Forecast Hub's target data (CDC's NHSN and NSSP), US federal data in the public domain, downloaded at each run and not stored here.
+- **Forecasts** in `forecasts/` and those sent to the hub are released under CC-BY-4.0.
+- **Code:** Copyright (C) 2026 kawrydav. Free software under the GNU General Public License, version 3 or (at your option) any later version, with no
+  warranty. See [LICENSE](LICENSE).

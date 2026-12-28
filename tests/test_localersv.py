@@ -1,0 +1,240 @@
+import io
+import urllib.error
+from datetime import date, datetime
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from localersv import data, holiday, hospitals, hub_pr, model, weekly
+from localersv.corrections import NewestWeek
+from localersv.data import ADMISSIONS, ER, History
+from localersv.model import CLUES, Model, ridge
+from localersv.scoring import LEVELS, wis
+from localersv.submission import build, correction, current_round, load_config
+
+REF = pd.Timestamp("2026-01-10")
+CONFIG = load_config()
+STATES = {"NY": "36", "CA": "06", "PA": "42", "OH": "39"}
+SETTINGS = {**CONFIG["model"], "first_week": "2023-10-07"}
+SMALL = {**CONFIG, "model": SETTINGS}   # places without data are left out
+
+
+def fake_history(after=1.0):
+    """Two and a half years of made-up data, released weekly. `after` scales everything released past the test deadline."""
+    n, rng, rows = 130, np.random.default_rng(0), []
+    weeks = pd.date_range("2023-10-07", periods=n, freq="7D")
+    curves = {loc: 200 + 180 * np.cos(2 * np.pi * (np.arange(n) - 14 - k) / 26) + rng.normal(0, 8, n) for k, loc in enumerate(STATES.values())}
+    curves["US"] = 10 * sum(curves.values())
+    for i in range(110, n):
+        as_of = weeks[i] + pd.Timedelta(days=4)
+        k = after if as_of > REF - pd.Timedelta(days=3) else 1.0
+        for loc, x in curves.items():
+            for target, scale in ((ADMISSIONS, 1), (ER, 1e-4 if loc != "US" else 2.5e-6)):
+                rows.append(pd.DataFrame({"as_of": as_of, "target": target, "target_end_date": weeks[:i + 1], "location": loc,
+                                          "observation": np.maximum(x[:i + 1], 1) * scale * k}))
+    return History(pd.concat(rows))
+
+
+HISTORY = fake_history()
+
+
+@pytest.fixture(autouse=True)
+def few_rounds(monkeypatch):
+    monkeypatch.setattr(model, "ROUNDS", 15)   # small trees: the tests are about the code, not the forecast
+
+
+@pytest.mark.parametrize("location", ["US", "36"])
+def test_later_data_cannot_change_a_forecast(location):
+    a, b = (Model(**SETTINGS).forecast(h.snapshot(REF, correction(CONFIG)), location, (0, 3)) for h in (HISTORY, fake_history(after=3.0)))
+    assert np.isfinite(a).all() and np.array_equal(a, b)
+
+
+def test_clues_do_not_look_ahead():
+    s = HISTORY.snapshot(REF)
+    a, e = np.log1p(s.admissions), model.log_share(s.er)
+    full, early = model.clues(a["36"], a["US"], e["36"], e["US"]), model.clues(a["36"][:-10], a["US"][:-10], e["36"][:-10], e["US"][:-10])
+    assert full.shape[1] == len(CLUES)
+    whole = [CLUES.index("ER level vs its average"), CLUES.index("ER vs admissions")]   # against the average of all known weeks, by design
+    keep = [k for k in range(len(CLUES)) if k not in whole]
+    assert np.allclose(full[:-10][:, keep], early[:, keep], equal_nan=True)
+
+
+def test_partial_early_numbers_are_not_used():
+    s = HISTORY.snapshot(REF)
+    log, X = Model(**{**SETTINGS, "first_week": "2024-11-09"}).places(s)["36"]
+    assert log.index[0] == pd.Timestamp("2024-11-09") and len(X) == len(log)
+
+
+def test_a_place_without_er_visits_still_gets_a_forecast():
+    s = HISTORY.snapshot(REF)
+    s.er = s.er.drop(columns="36")
+    q = Model(**SETTINGS).forecast(s, "36", (0, 3))
+    assert np.isfinite(q).all() and (np.diff(q, axis=1) >= 0).all()
+
+
+def test_forecast_is_the_average_of_its_parts():
+    s, m = HISTORY.snapshot(REF), Model(**SETTINGS)
+    assert np.allclose(m.forecast(s, "36", (1,))[0], np.mean(m.parts(s, "36", 1 + s.weeks_to_reference), axis=0))
+
+
+def test_ridge_and_score_match_hand_calculations():
+    X = np.c_[np.zeros(3), [10., 20, -10]]
+    assert ridge(X, np.array([6., 9, -4]), np.ones(3), 100.0)[1] == pytest.approx(280 / 700)
+    assert wis(np.full(23, 900.), 900.) == 0 and wis(np.full(23, 900.), 1000.) == pytest.approx(100)
+
+
+def test_holiday_clues_are_silent_outside_the_holidays():
+    assert holiday.clues(pd.to_datetime(["2025-10-25", "2026-01-24", "2026-07-04"])).tolist() == [[0, 0]] * 3
+    assert holiday.clues(pd.to_datetime(["2025-11-29", "2025-12-27", "2026-01-03"])).tolist() == [[1, 5], [5, 0], [6, 0]]
+    assert holiday.thanksgiving(2026) == pd.Timestamp("2026-11-28")
+
+
+def test_only_a_lone_implausible_drop_is_replaced():
+    weeks = pd.date_range("2025-10-04", periods=8, freq="7D")
+    now = pd.DataFrame({c: [100.] * 8 for c in ("36", "06", "42", "39")} | {"50": [6.] * 8, "US": [406.] * 8}, index=weeks)
+    er = pd.DataFrame(.01, index=weeks, columns=["36", "06", "42", "39"])
+    fails = lambda **k: NewestWeek(**({"bad_below": .35} | k)).failures(now, er)
+    assert fails().empty
+    now.loc[weeks[-1], ["36", "50"]] = 1.
+    assert fails().round(6).to_dict() == {"36": 100.}      # not the small state, where 1 instead of 6 can be chance
+    assert fails(bad_below=0).empty
+    er.loc[weeks[-1], "36"] = .005
+    assert fails().empty                                    # ER visits halved too: the drop is real
+    er.loc[weeks[-1], "36"] = .01
+    now.loc[weeks[-1], ["36", "06", "42", "39"]] = [30., 32, 34, 36]
+    assert fails().empty                                    # every state fell: real
+
+
+def test_submission_format():
+    t = build(SMALL, HISTORY.snapshot(REF))
+    assert list(t.columns) == ["reference_date", "target", "horizon", "location", "target_end_date", "output_type", "output_type_id", "value"]
+    assert len(t) == 5 * 4 * 23 and set(t["target"]) == {"wk inc rsv hosp"} and t["value"].dtype == "int64"
+    assert (t.groupby(["location", "horizon"])["output_type_id"].apply(list).map(lambda x: x == list(LEVELS))).all()
+
+
+def test_metadata_matches_the_config():
+    path, content = hub_pr.metadata(CONFIG)
+    text = content.decode()
+    assert path == "model-metadata/kawrydav-rsv26.yml" and 'team_abbr: "kawrydav"' in text and 'model_abbr: "rsv26"' in text
+
+
+def test_download_retries_temporary_errors_but_not_missing_files(monkeypatch):
+    calls = []
+
+    def fake(url, timeout):
+        calls.append(url)
+        if len(calls) < 3:
+            raise urllib.error.HTTPError(url, 503, "busy", {}, None)
+        return io.BytesIO(b"data")
+    monkeypatch.setattr(data.urllib.request, "urlopen", fake); monkeypatch.setattr(data.time, "sleep", lambda s: None)
+    assert data.fetch("x") == b"data" and len(calls) == 3
+
+
+class FakeGitHub:
+    """Just enough of the GitHub API for hub_pr."""
+    def __init__(self):
+        self.prs, self.files, self.branches = [], {}, set()
+
+    restarted = ()
+
+    def call(self, method, path, body=None):
+        if method == "PATCH":
+            name = path.split("/git/refs/heads/")[1]
+            self.files, self.restarted = {k: v for k, v in self.files.items() if k[0] != name}, [*self.restarted, name]
+            return 200, {}
+        import base64
+        if "/git/ref/heads/" in path:
+            name = path.split("/git/ref/heads/")[1]
+            return (200, {"object": {"sha": "abc"}}) if name == "main" or name in self.branches else (404, None)
+        if path.endswith("/git/refs"):
+            self.branches.add(body["ref"].split("heads/")[1]); return 201, {}
+        if "/contents/" in path and method == "GET":
+            f, ref = path.split("/contents/")[1].split("?ref=")
+            got = self.files.get((ref, f))
+            return (404, None) if got is None else (200, {"content": base64.b64encode(got).decode(), "sha": "s"})
+        if "/contents/" in path:
+            self.files[(body["branch"], path.split("/contents/")[1])] = base64.b64decode(body["content"]); return 201, {}
+        if "/pulls?" in path:
+            return 200, [p for p in self.prs if f"head={p['head']}&" in path]
+        if path.endswith("/pulls"):
+            assert path == "/repos/CDCgov/rsv-forecast-hub/pulls"
+            self.prs.append({**body, "state": "open", "html_url": "url"}); return 201, self.prs[-1]
+        return 200, {}
+
+
+def test_weekly_job_waits_saves_once_and_sends_once_before_the_moved_deadline(tmp_path, monkeypatch):
+    monkeypatch.setattr(weekly, "CODES", {**STATES, "US": "US"})   # the made-up data has only these
+    config = {**SMALL, "deadlines": {"2026-01-10": date(2026, 1, 12)}}
+    h = fake_history()
+    late_er = h.er.pop(pd.Timestamp("2026-01-07"))   # admissions out Wednesday, ER visits only on Monday
+    at = lambda day, hour: datetime(2026, 1, day, hour, 30, tzinfo=weekly.EASTERN)
+    assert current_round(config, at(11, 12)) == date(2026, 1, 10) and current_round({}, at(11, 12)) == date(2026, 1, 17)
+    assert weekly.run(config, h, at(7, 21), tmp_path) == 0 and not list(tmp_path.iterdir())
+    assert weekly.run(config, h, at(12, 21), tmp_path) == 1   # deadline day, 9:30 PM, still no data: alarm
+    h.er[pd.Timestamp("2026-01-12")] = late_er
+    assert weekly.run(config, h, at(12, 15), tmp_path) == 0
+    saved, = tmp_path.iterdir()
+    before = saved.read_bytes()
+    assert weekly.run(config, h, at(12, 16), tmp_path) == 0 and saved.read_bytes() == before
+    gh = FakeGitHub()
+    hub_pr.submit(config, gh, at(12, 23), folder=tmp_path)   # 11:30 PM Monday: too late
+    assert not gh.prs
+    hub_pr.submit(config, gh, at(12, 16), folder=tmp_path); hub_pr.submit(config, gh, at(12, 17), folder=tmp_path)
+    assert [p["title"] for p in gh.prs] == ["kawrydav-rsv26 2026-01-10"]
+    assert {f for _, f in gh.files} == {f"model-output/kawrydav-rsv26/{saved.name}", "model-metadata/kawrydav-rsv26.yml"}
+
+
+def test_newest_week_is_raised_by_the_share_of_hospitals_missing():
+    weeks = pd.date_range("2025-10-04", periods=8, freq="7D")
+    now = pd.DataFrame({"36": [100.] * 8, "06": [200.] * 8, "42": [50.] * 8, "39": [50.] * 8, "17": [100.] * 8, "US": [500.] * 8}, index=weeks)
+    counts = pd.DataFrame({"week": weeks[-1], "location": ["36", "06", "42", "39", "17"], "admissions": [100, 200, 50, 50, 99],
+                           "hospitals": [40, 110, 20, 0, 10], "usual": [80, 100, 20, 20, 20], "weeks_old": 0})
+    f = hospitals.factors(counts, now.iloc[-1])
+    assert f.to_dict() == {"36": 2., "06": 1., "42": 1.}      # never lowered; none reporting, or counts of another release: left out
+    table = pd.DataFrame({"revision": np.log1p(110) - np.log1p(100), "source": "all states"}, index=now.columns)
+    up = lambda c, t: c.apply(now, c.use_hospitals(now, t, f)).iloc[-1]
+    on, off = NewestWeek(by_hospitals=True), NewestWeek()
+    assert up(on, table)["36"] == pytest.approx(200) and up(on, table)["17"] == pytest.approx(110) and up(off, table)["36"] == pytest.approx(110)
+    assert up(on, table)["US"] == up(off, table)["US"]        # counts for only 3 of 5 states: too few for the US total
+    f["39"] = 1.
+    final = up(on, table)
+    assert final["US"] == pytest.approx(500 * final.drop("US").sum() / 500)
+    assert (on.apply(now, table).iloc[:-1] == now.iloc[:-1]).all().all()
+    assert on.use_hospitals(now, table, f, skip=["36"]).loc["36", "source"] == "all states"
+
+
+def test_hospital_counts_come_from_the_newest_week_and_the_usual_ones_before():
+    weeks = pd.date_range("2026-11-14", periods=6, freq="7D")
+    raw = pd.DataFrame({"weekendingdate": weeks.strftime("%Y-%m-%dT00:00:00.000"), "jurisdiction": "NY", hospitals.ADMISSIONS: "7.0",
+                        hospitals.HOSPITALS: ["80", "82", "84", "86", "10", "40"]})
+    before, row = hospitals.summary(raw).to_dict("records")
+    assert before["week"] == weeks[-2] and before["hospitals"] == 10 and before["usual"] == 83 and (before["weeks_old"], row["weeks_old"]) == (1, 0)
+    assert {k: row[k] for k in ("week", "location", "admissions", "hospitals", "usual")} == {
+        "week": weeks[-1], "location": "36", "admissions": 7.0, "hospitals": 40, "usual": 83.0}
+    assert hospitals.factors(hospitals.summary(raw), pd.Series({"36": 7.}, name=weeks[-1])).to_dict() == {"36": 83 / 40}   # no beds known
+    raw[hospitals.BEDS] = ["800", "820", "840", "860", "100", "750"]                                # the missing hospitals are small
+    before, row = hospitals.summary(raw).to_dict("records")
+    assert row["beds"] == 750 and row["usual_beds"] == 830
+    assert hospitals.factors(hospitals.summary(raw), pd.Series({"36": 7.}, name=weeks[-1])).to_dict() == {"36": 830 / 750}
+
+
+def test_second_week_is_raised_by_its_own_counts_and_nothing_else_changes():
+    weeks = pd.date_range("2025-10-04", periods=8, freq="7D")
+    now = pd.DataFrame({"36": [100.] * 8, "06": [300.] * 8, "US": [400.] * 8}, index=weeks)
+    counts = pd.DataFrame({"week": weeks[-2], "location": ["36", "06"] * 2, "admissions": [100, 300] * 2, "hospitals": [40, 100, 80, 100],
+                           "usual": [80, 100, 100, 100], "weeks_old": [0, 0, 1, 1]})
+    f = hospitals.factors(counts, now.iloc[-2], weeks_old=1)
+    out = NewestWeek(by_hospitals=True, second_week=True).raise_second_week(now, f)
+    assert out.iloc[-2].to_dict() == {"36": 125., "06": 300., "US": 425.}     # its counts one week later, not those of its first release
+    assert (out.drop(weeks[-2]) == now.drop(weeks[-2])).all().all() and NewestWeek(by_hospitals=True).raise_second_week(now, f) is now
+
+
+def test_an_update_after_the_first_pull_request_was_merged_restarts_the_branch():
+    gh = FakeGitHub()
+    send = lambda content: hub_pr.send(gh, "me/fork", "b", {"f.csv": content}, "t", "")
+    assert send(b"1").startswith("opened")
+    gh.prs[0]["state"] = "closed"                             # merged by the hub
+    assert send(b"1").startswith("already sent") and not gh.restarted
+    assert send(b"2").startswith("opened") and gh.restarted == ["b"] and len(gh.prs) == 2
+    assert send(b"2").startswith("unchanged") and gh.restarted == ["b"]

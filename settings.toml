@@ -1,0 +1,30 @@
+[submission]
+team = "kawrydav"          # the names used in the CDC hub: model-output/kawrydav-rsv26
+model = "rsv26"
+fork = "kawrydav/rsv-forecast-hub"   # pull requests to the hub come from this fork; hub/<team>-<model>.yml is the metadata
+
+# --- Moved deadlines ---
+# Forecasts are due at 11 PM Eastern on the Wednesday before the reference date, unless the hub moves it (holidays).
+# Reference date = the new deadline day. Also add runs on those days to .github/workflows/weekly.yml.
+[deadlines]
+"2026-12-26" = 2026-12-28
+"2027-01-02" = 2027-01-04
+
+# --- The newest week ---
+# The CDC's first number for a week is usually revised up later. Estimate its final value before forecasting (see corrections.py).
+# Typical miss for RSV over the year to December 2026: US 10.8% as published, 4.0% corrected; states 13.7% and 11.7%.
+[correction]
+newest_week = true
+by_hospitals = true     # raise the number by the share of beds in hospitals that have not reported yet (hospitals.py)
+second_week = true      # the same for the week before
+cutoff = 3.0
+min_weeks = 20
+summer_weight = 1.0
+bad_below = 0.25        # a state's newest number below this share of the expected one is a reporting failure and is replaced
+
+# --- The model (model.py) ---
+[model]
+first_week = "2024-11-09"   # the first full week in which all hospitals had to report RSV; earlier numbers are partial
+summer_weight = 0.3         # June to August weeks count this much in training
+pull = 300.0                # how strongly a place's regression is held to the weights learned on all places
+min_weeks = 15

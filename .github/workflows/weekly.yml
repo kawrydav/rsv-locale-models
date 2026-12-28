@@ -1,0 +1,67 @@
+name: Weekly forecast
+
+on:
+  schedule:   # UTC. A try every 30 minutes on Wednesday until the 11 PM Eastern deadline, all year.
+              # GitHub often starts scheduled runs late, or skips some; once a forecast is saved, later tries do nothing.
+    - cron: "11,41 15-23 * * 3"
+    - cron: "11,41 0-2 * * 4"
+    - cron: "11,41 3 * 1,2,12 4"      # one more hour in winter time
+    # Moved deadlines (see [deadlines] in settings.toml): Monday December 28, 2026 and Monday January 4, 2027
+    - cron: "11,41 15-23 28 12 *"
+    - cron: "11,41 0-3 29 12 *"
+    - cron: "11,41 15-23 4 1 *"
+    - cron: "11,41 0-3 5 1 *"
+  workflow_dispatch:   # the "Run workflow" button
+  push:                # every code change: tests and a practice run, nothing is saved
+    branches: [main]
+    paths: ["localersv/**", "tests/**", "settings.toml", "pyproject.toml", ".github/workflows/weekly.yml", "hub/**"]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: weekly-${{ github.event_name == 'push' }}
+
+jobs:
+  forecast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: pytest -q
+
+      - name: Practice run
+        if: github.event_name == 'push'
+        run: python -m localersv weekly --practice practice
+
+      - name: Check the hub token
+        if: github.event_name == 'push'
+        env:
+          RSV_PR_TOKEN: ${{ secrets.RSV_PR_TOKEN }}
+        run: python -m localersv submit --check
+
+      - name: Make the forecast
+        if: github.event_name != 'push'
+        run: python -m localersv weekly
+
+      - name: Save it
+        if: always() && github.event_name != 'push'
+        run: |
+          mkdir -p forecasts
+          git add forecasts
+          if git diff --cached --quiet; then echo "Nothing new to save"; exit 0; fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git commit -m "Forecast made $(date -u '+%Y-%m-%d %H:%M UTC')"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: Send it to the CDC hub
+        if: always() && github.event_name != 'push'
+        env:
+          RSV_PR_TOKEN: ${{ secrets.RSV_PR_TOKEN }}
+        run: python -m localersv submit
