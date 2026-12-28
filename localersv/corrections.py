@@ -26,6 +26,7 @@ class NewestWeek:
     summer_weight: float = 0.3  # June-August weeks count this much
     second_week: bool = False   # the same for the week before the newest (needs by_hospitals)
     by_hospitals: bool = False  # use the hospitals reporting and their beds, where known
+    er_visits: bool = False     # also raise the newest ER visit shares, by their typical revision (er_revisions.py)
     bad_below: float = 0.0      # a newest week below this share of the expected number (see failures) is a reporting failure (0: never)
     er_above: float = 0.7       # ... unless the ER share itself fell below this share of the week before
     min_expected: float = 20.0  # ... and only where at least this many admissions were expected

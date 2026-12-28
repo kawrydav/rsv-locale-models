@@ -16,6 +16,9 @@ fork = "kawrydav/rsv-forecast-hub"   # pull requests to the hub come from this f
 [correction]
 newest_week = true
 by_hospitals = true     # raise the number by the share of beds in hospitals that have not reported yet (hospitals.py)
+# Added 2026-12-28: the newest ER visit shares too, by how much past ones were raised later (er_revisions.py). Typical rsv miss of the newest
+# share, Oct 2025 - Nov 2026 where it is above 0.2%: 11.1% -> 6.9% in the states, 8.4% -> 1.9% for the US (against the number a month later).
+er_visits = true
 second_week = true      # the same for the week before
 cutoff = 3.0
 min_weeks = 20

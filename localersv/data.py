@@ -10,7 +10,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import hospitals
+from . import er_revisions, hospitals
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 HUB = "https://raw.githubusercontent.com/CDCgov/rsv-forecast-hub/main/"
@@ -126,6 +126,8 @@ class History:
             er = adm.iloc[:0]
         if correction is None:
             return Snapshot(ref, adm, er, bool(recent))
+        if correction.er_visits and recent:
+            er = er_revisions.corrected(self.er, max(recent), deadline, cache=self.__dict__.setdefault("_er_ages", {}))
         first, released = self.first_releases()
         published, before = adm.iloc[-1], adm.iloc[-2]
         failed = correction.failures(adm, er)

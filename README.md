@@ -13,7 +13,8 @@ Rico and the US, for the current week and the next three, as 23 quantiles. Model
 2. **The newest week.** The first number for a week is usually too low, because some hospitals report late. The CDC publishes how many have
    reported and how many beds they have, so each number is multiplied by usual beds / beds reporting, also for the week before
    (`hospitals.py`; past counts in `hospitals-reporting.csv`, from the copies of CDC's public domain NHSN data kept by Carnegie Mellon's Delphi
-   group). Without those counts, the typical past revision is used (`corrections.py`).
+   group). Without those counts, the typical past revision is used (`corrections.py`). The newest ER visit shares are
+   raised by their typical past revision too (`er_revisions.py`), as no counts exist for them.
 3. **Two models** predict how much admissions will grow (on the log scale), from recent growth of admissions and ER visits in the state and the
    country, their level, and the time of year (`model.py`):
    - a **ridge regression** that learns weights from all places together; each place then moves away from them only as far as its own past supports;
