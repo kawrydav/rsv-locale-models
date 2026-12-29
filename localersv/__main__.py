@@ -3,7 +3,7 @@ import argparse
 from datetime import datetime
 from pathlib import Path
 
-from . import data, hub_pr, weekly
+from . import data, hub_pr, record, weekly
 from .submission import EASTERN, ROOT, build, correction, current_round, deadline_day, file_name, load_config
 
 
@@ -33,7 +33,10 @@ def main():
     if a.cmd in ("update", "weekly"):
         print("saved", data.update())
     if a.cmd == "weekly":
-        raise SystemExit(weekly.run(config, data.History.load(), **({"folder": Path(a.practice), "practice": True} if a.practice else {})))
+        folder = Path(a.practice) if a.practice else ROOT / "forecasts"
+        with record.keep(folder, folder / "records", ROOT / "data", config):
+            code = weekly.run(config, data.History.load(), folder=folder, practice=bool(a.practice))
+        raise SystemExit(code)
     if a.cmd == "forecast":
         saturday = a.date or current_round(config, datetime.now(EASTERN))
         snap = data.History.load().snapshot(saturday, correction(config), deadline_day(config, saturday))
@@ -42,7 +45,8 @@ def main():
             raise SystemExit(f"{reason}. Run 'update' again later, or use --allow-old-data.")
         path = ROOT / "forecasts" / file_name(config, snap.reference_date.date())
         path.parent.mkdir(exist_ok=True)
-        build(config, snap).to_csv(path, index=False)
+        with record.keep(path.parent, path.parent / "records", ROOT / "data", config):
+            build(config, snap).to_csv(path, index=False)
         print("wrote", path)
 
 

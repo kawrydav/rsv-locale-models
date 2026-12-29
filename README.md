@@ -58,6 +58,10 @@ Every Wednesday, GitHub runs `python -m localersv weekly` a few times (`.github/
 Eastern deadline. This needs a GitHub token with `public_repo` access, saved as the repository secret `RSV_PR_TOKEN`. When the hub moves a deadline,
 list it under `[deadlines]` in `settings.toml` and add runs on that day to the workflow.
 
+**How each forecast was made** is kept in `forecasts/records/`, one file per forecast (`localersv/record.py`, since December 29, 2026): the version of the code,
+all settings, the software versions, fingerprints (SHA-256) of the forecast and of the downloaded inputs, and what the job printed, such as whether
+the neural network was used. The inputs themselves are not copied there.
+
 ## Data and license
 
 - **Data:** the RSV Forecast Hub's target data (CDC's NHSN and NSSP), US federal data in the public domain, downloaded at each run and not stored here.

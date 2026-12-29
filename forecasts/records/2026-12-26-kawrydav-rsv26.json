@@ -1,0 +1,70 @@
+{
+ "forecast": "2026-12-26-kawrydav-rsv26.csv",
+ "forecast_fingerprint": "04ea9dda262311c9b09e0a2162b8b56d5a1bf2f89f3bc3922085b215d585b0b1",
+ "made": "2026-12-29 01:18 UTC (saved to the repo)",
+ "filled_in_afterwards": "2026-12-29, from the git history; forecasts made later have full records. ",
+ "parts": [
+  {
+   "part": "everything",
+   "commit": "c2be6586d7452dfdba11234eff568a26d701a30a",
+   "made_on": "own computer"
+  }
+ ],
+ "software": {
+  "python": "3.12.10",
+  "system": "Windows AMD64",
+  "numpy": "2.5.5",
+  "pandas": "3.1.2",
+  "pyarrow": "27.0.0",
+  "scipy": "1.18.1",
+  "lightgbm": "4.7.0",
+  "torch": "2.16.0+cpu"
+ },
+ "inputs": {
+  "hospitals-live.csv": "d1d374801b1682048b997cf48e7aede58f7a6834133ad3b30a2e3b853d69bab3",
+  "other-viruses.parquet": "1f8b22162da459680dbe72adbd94abd8147f51a7bb3bfba884309a2413aaa915",
+  "time-series.parquet": "81d5b113b58465d462246fc89356f7c78816ca8b48e60bb483a97e07ea2d8893"
+ },
+ "settings": {
+  "submission": {
+   "team": "kawrydav",
+   "model": "rsv26",
+   "fork": "kawrydav/rsv-forecast-hub"
+  },
+  "deadlines": {
+   "2026-12-26": "2026-12-28",
+   "2027-01-02": "2027-01-04"
+  },
+  "correction": {
+   "newest_week": true,
+   "by_hospitals": true,
+   "er_visits": true,
+   "second_week": true,
+   "cutoff": 3.0,
+   "min_weeks": 20,
+   "summer_weight": 1.0,
+   "bad_below": 0.25
+  },
+  "model": {
+   "first_week": "2024-11-09",
+   "summer_weight": 0.3,
+   "pull": 300.0,
+   "min_weeks": 15
+  },
+  "er_share": {
+   "seasonal": true,
+   "summer_weight": 0.3,
+   "widen": [
+    1.0,
+    1.0,
+    1.0,
+    1.0
+   ]
+  },
+  "network": {
+   "adm_states": 0.5,
+   "er_states": 0.5,
+   "er_us": 0.5
+  }
+ }
+}
