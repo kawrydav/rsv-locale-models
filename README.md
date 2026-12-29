@@ -30,6 +30,12 @@ Rico and the US, for the current week and the next three, as 23 quantiles. Model
 We also tried learning from older or foreign data: ER visits since 2022, CDC's RSV-NET since 2018, US and Canadian lab tests, and clinic reports from
 Japan. With only a few months of admissions this helped a lot; once a full year was available, it made the forecasts worse, so none of it is used.
 
+## No ready-made forecasting models
+
+We decided on December 29, 2026 not to use pretrained, general-purpose forecasting models such as Amazon's Chronos. Anyone can run those as they
+are. These forecasts are meant to come from our own choice and combination of data, clues, corrections and models, all trained here on data about
+respiratory viruses. Standard building blocks such as regression, LightGBM and PyTorch are used, but nothing that arrives already trained.
+
 ## How good it is
 
 Backtest using the data as released at each deadline, December 20, 2025 to December 19, 2026. Error (weighted interval score) relative to the hub's
