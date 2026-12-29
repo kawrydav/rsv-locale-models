@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from localersv import data, er_revisions, er_share, holiday, hospitals, hub_pr, model, weekly
+from localersv import data, er_revisions, er_share, holiday, hospitals, hub_pr, model, network, weekly
 from localersv.corrections import NewestWeek
 from localersv.data import ADMISSIONS, ER, History
 from localersv.model import CLUES, Model, ridge
@@ -14,7 +14,7 @@ from localersv.scoring import LEVELS, wis
 from localersv.submission import build, correction, current_round, load_config
 
 REF = pd.Timestamp("2026-01-10")
-CONFIG = load_config()
+CONFIG = {k: v for k, v in load_config().items() if k != "network"}   # the network has its own tests
 STATES = {"NY": "36", "CA": "06", "PA": "42", "OH": "39"}
 SETTINGS = {**CONFIG["model"], "first_week": "2023-10-07"}
 SMALL = {**CONFIG, "model": SETTINGS}   # places without data are left out
@@ -291,3 +291,65 @@ def test_a_failed_er_forecast_does_not_stop_the_admissions(monkeypatch):
         raise RuntimeError("no data")
     monkeypatch.setattr(er_share.ErShare, "forecast", broken)
     assert set(build(SMALL, HISTORY.snapshot(REF))["target"]) == {ADMISSIONS}
+
+
+def other_viruses():
+    weeks = pd.date_range("2024-11-09", periods=90, freq="7D")
+    wave = pd.DataFrame({k: 100 * s * (1.5 + np.sin(np.arange(90) / 8 + s)) for k, s in (("36", 1), ("06", 2), ("US", 10))}, index=weeks)
+    old = pd.DataFrame({str(10 + i): 1.5 + np.sin(np.arange(120) / 8 + i) for i in range(25)}, index=pd.date_range("2015-10-10", periods=120, freq="7D"))
+    out = {(v, k): wave * (1 if k == "adm" else 1e-5) for v in network.HUBS if v != data.VIRUS for k in ("adm", "er")}
+    return out | {("flu", "history"): old}
+
+
+@pytest.fixture
+def quick_network(monkeypatch):
+    pytest.importorskip("torch")
+    train = network.Network.train
+    def quick(self, *a):
+        self.passes_all = self.passes_own = 1
+        return train(self, *a)
+    monkeypatch.setattr(network.Network, "train", quick)
+    monkeypatch.setattr(network, "LEAST", 50)
+
+
+def with_network(history=None, other=None, **shares):
+    h = history or fake_history()
+    h.other = other
+    snap = h.snapshot(REF, correction(CONFIG))
+    return build({**SMALL, "network": {"seeds": 1, **shares}}, snap), snap
+
+
+ALL = dict(adm_states=0.5, adm_us=0.5, er_states=0.5, er_us=0.5)
+
+
+def test_network_is_mixed_in_only_where_it_has_a_share(quick_network):
+    plain, _ = with_network()
+    mixed, snap = with_network(other=other_viruses(), adm_states=0.5)
+    assert "network warning" not in snap.cache
+    same = (plain["value"].astype(float) == mixed["value"].astype(float)).to_numpy()
+    states = ((plain["target"] == ADMISSIONS) & (plain["location"] != "US")).to_numpy()
+    assert same[~states].all() and not same[states].all()
+    both, _ = with_network(other=other_viruses(), **ALL)
+    assert not (plain["value"].astype(float) == both["value"].astype(float))[(plain["target"] == ER)].all()
+
+
+def test_network_does_not_look_ahead(quick_network):
+    a, snap = with_network(other=other_viruses(), **ALL)
+    assert "network warning" not in snap.cache
+    b, _ = with_network(fake_history(5.0), other_viruses(), **ALL)   # later releases of this virus
+    assert a.equals(b)
+    late = other_viruses()
+    for k, x in late.items():
+        if k[1] != "history":
+            assert (x.index >= REF - pd.Timedelta(weeks=1)).any()
+            x.loc[x.index >= REF - pd.Timedelta(weeks=1)] = np.nan   # later weeks of the others: their level may shift, never the outcomes used
+    c, _ = with_network(other=late, **ALL)
+    assert len(c) == len(a)
+
+
+def test_forecast_goes_on_without_the_network():
+    plain, _ = with_network()
+    table, snap = with_network(other=None, **ALL)
+    assert table.equals(plain) and "network warning" in snap.cache
+    assert any("without the neural network" in p for p in weekly.problems(SMALL, snap, table))
+    assert load_config()["network"]["adm_states"] == 0.5

@@ -37,3 +37,12 @@ min_weeks = 15
 seasonal = true
 summer_weight = 0.3
 widen = [1.0, 1.0, 1.0, 1.0]   # the ranges need no widening: over the past year the 50% range held 51%, the 95% range 94%
+
+# --- Neural network that also learns from the other viruses (network.py): its share of each forecast, the rest as before ---
+# Backtest to Dec 2025, where the share was chosen | past year to Dec 19, 2026 (every second week, log scale), error vs without it:
+# states 0.913 | 0.979. US 0.749 | 1.125, so not used there.
+[network]
+adm_states = 0.5
+# ER visit shares: states 0.980 | 0.947, US 0.980 | 0.945 (choosing on 10 rounds only: past releases start in summer 2025)
+er_states = 0.5
+er_us = 0.5

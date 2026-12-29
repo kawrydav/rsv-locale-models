@@ -23,6 +23,10 @@ Rico and the US, for the current week and the next three, as 23 quantiles. Model
 5. **ER visits** (`er_share.py`; optional for the hub): the same kind of average predicts the growth of the ER share from its own past alone
    (since October 2022). States without a newest ER number are left out.
 
+- **Neural network** (`network.py`, since December 29, 2026): half of the forecast (not for US admissions, where it did worse in the past year), for admissions and ER visits; the models above are the
+  other half. A small network that first learns from all three viruses' admissions or ER visits (and flu seasons since 2010) and then from RSV alone. Error against
+  the models without it, past year (every second week, log scale): states -2%; ER visits -5%, US ER visits -5%. If PyTorch or the other viruses' data is missing, the forecast is made without it and the job reports it.
+
 We also tried learning from older or foreign data: ER visits since 2022, CDC's RSV-NET since 2018, US and Canadian lab tests, and clinic reports from
 Japan. With only a few months of admissions this helped a lot; once a full year was available, it made the forecasts worse, so none of it is used.
 

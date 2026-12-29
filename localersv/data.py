@@ -14,6 +14,7 @@ from . import er_revisions, hospitals
 
 DATA = Path(__file__).resolve().parents[1] / "data"
 HUB = "https://raw.githubusercontent.com/CDCgov/rsv-forecast-hub/main/"
+VIRUS = "rsv"
 ADMISSIONS, ER = "wk inc rsv hosp", "wk inc rsv prop ed visits"
 WEEK = pd.Timedelta(weeks=1)
 
@@ -50,6 +51,12 @@ def update(folder: Path = DATA) -> Path:
     except Exception as e:   # the newest week is then corrected by the typical past revision
         (folder / hospitals.LIVE).unlink(missing_ok=True)
         print(f"WARNING: hospital counts download failed: {e}")
+    from . import network
+    try:
+        network.update(folder)
+    except Exception as e:   # the forecast is then made without the neural network
+        (folder / network.FILE).unlink(missing_ok=True)
+        print(f"WARNING: download of the other viruses' data failed: {e}")
     return path
 
 
@@ -62,6 +69,7 @@ class Snapshot:
     er_as_published: bool          # False: no old release exists, so later-corrected ER values were used
     cache: dict = field(default_factory=dict, repr=False, compare=False)   # results that several locales' models share
     failed: list = field(default_factory=list)   # locations whose newest number was replaced as a reporting failure
+    other: dict | None = None               # the other viruses' data, see network.py
     revisions: pd.DataFrame | None = None   # if the newest week was corrected: how, per location (see corrections.py)
 
     @property
@@ -72,6 +80,7 @@ class Snapshot:
 class History:
     """All releases of the hub's data, with a lookup by forecast date."""
     hospitals: pd.DataFrame | None = None   # hospitals reporting, see hospitals.py
+    other: dict | None = None               # the other viruses' data, see network.py
 
     def __init__(self, table: pd.DataFrame, hospitals_reporting: pd.DataFrame | None = None):
         self.hospitals = hospitals_reporting
@@ -83,7 +92,10 @@ class History:
         path = folder / "time-series.parquet"
         if not path.exists():
             raise SystemExit("No data yet. Run: python -m localersv update")
-        return cls(pd.read_parquet(path), hospitals.load(folder))
+        from . import network
+        history = cls(pd.read_parquet(path), hospitals.load(folder))
+        history.other = network.load(folder)
+        return history
 
     @staticmethod
     def _releases(t: pd.DataFrame, target: str) -> dict[pd.Timestamp, pd.DataFrame]:
@@ -125,7 +137,7 @@ class History:
         else:
             er = adm.iloc[:0]
         if correction is None:
-            return Snapshot(ref, adm, er, bool(recent))
+            return Snapshot(ref, adm, er, bool(recent), other=self.other)
         if correction.er_visits and recent:
             er = er_revisions.corrected(self.er, max(recent), deadline, cache=self.__dict__.setdefault("_er_ages", {}))
         first, released = self.first_releases()
@@ -137,5 +149,5 @@ class History:
         adm = correction.raise_second_week(adm, hospitals.factors(self.hospitals, before, weeks_old=1))
         table = correction.table(first, released, adm, deadline)
         table = correction.use_hospitals(adm, table, hospitals.factors(self.hospitals, published), skip=failed.index)
-        return Snapshot(ref, correction.apply(adm, table), er, bool(recent), revisions=table, failed=list(failed.index))
+        return Snapshot(ref, correction.apply(adm, table), er, bool(recent), other=self.other, revisions=table, failed=list(failed.index))
 

@@ -11,9 +11,10 @@ import pandas as pd
 
 from .corrections import NewestWeek
 from .data import ADMISSIONS, ER, WEEK, Snapshot
-from .er_share import ErShare
+from .er_share import TINY, ErShare
 from .locales import CODES
 from .model import Model
+from .network import Network
 from .scoring import LEVELS
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -65,12 +66,38 @@ def rows(snap: Snapshot, location: str, q: np.ndarray, horizons, target: str = A
         "value": np.round(row, 0 if target == ADMISSIONS else 6)}) for h, row in zip(horizons, q)], ignore_index=True)
 
 
+def network_parts(config: dict, snap: Snapshot, kind: str, clues) -> dict[str, tuple[float, np.ndarray]]:
+    """{location: (its share of the forecast, the neural network's quantiles)}, with the shares from [network]. Empty if it cannot be used."""
+    settings = config.get("network", {})
+    states, us = settings.get(f"{kind}_states", 0), settings.get(f"{kind}_us", 0)
+    if not states and not us:
+        return {}
+    try:
+        got = Network(seeds=settings.get("seeds", 8)).forecast(snap, snap.other, kind, clues)
+    except Exception as e:   # the other models go on without it
+        print(f"WARNING: the forecast is made without the neural network: {e}")
+        snap.cache["network warning"] = str(e)
+        return {}
+    return {k: (us if k == "US" else states, q) for k, q in got.items()}
+
+
+def mix(q: np.ndarray, part: tuple[float, np.ndarray] | None, horizons) -> np.ndarray:
+    return q if part is None else (1 - part[0]) * q + part[0] * part[1][list(horizons)]
+
+
 def build(config: dict, snap: Snapshot, horizons=(0, 1, 2, 3)) -> pd.DataFrame:
     """Every place's admissions forecast, and with [er_share] the ER visit shares, as the hub's submission table."""
     parts, model = [], Model(**config["model"])
+    places = model.places(snap)
+
+    def clues(location):
+        s, X = places[location]
+        return s.index, X
+
+    net = network_parts(config, snap, "adm", clues)
     for name in CODES:
         try:
-            parts.append(rows(snap, CODES[name], model.forecast(snap, CODES[name], horizons), horizons))
+            parts.append(rows(snap, CODES[name], mix(model.forecast(snap, CODES[name], horizons), net.get(CODES[name]), horizons), horizons))
         except ValueError as e:  # one state's data problem must not stop the others
             print(f"WARNING: {name} left out of the submission: {e}")
     if not parts:
@@ -81,7 +108,10 @@ def build(config: dict, snap: Snapshot, horizons=(0, 1, 2, 3)) -> pd.DataFrame:
     if "er_share" not in config:
         return table
     try:   # a problem with this optional part must not stop the admissions forecast
-        shares = pd.concat([rows(snap, k, q, horizons, ER) for k, q in ErShare(**config["er_share"]).forecast(snap, horizons).items()], ignore_index=True)
+        er = ErShare(**config["er_share"])
+        known = np.log(snap.er.loc[er.first_week:] + TINY)
+        net = network_parts(config, snap, "er", lambda k: (known.index, er.clues(known[k], known["US"])[0]))
+        shares = pd.concat([rows(snap, k, mix(q, net.get(k), horizons), horizons, ER) for k, q in er.forecast(snap, horizons).items()], ignore_index=True)
         check(shares)
     except Exception as e:
         print(f"WARNING: no ER visit forecast: {e}")

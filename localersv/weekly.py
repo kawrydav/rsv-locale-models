@@ -31,6 +31,8 @@ def problems(config: dict, snap: Snapshot, table: pd.DataFrame) -> list[str]:
     out, adm, er = [], snap.admissions, snap.er
     if "er_share" in config and not (table["target"] == ER).any():
         out.append("no ER visit forecast")
+    if "network warning" in snap.cache:
+        out.append(f"made without the neural network: {snap.cache['network warning']}")
     for name, loc in CODES.items():
         rows = table[(table["location"] == loc) & (table["output_type_id"] == 0.5) & (table["target"] == ADMISSIONS)]
         if rows.empty:
