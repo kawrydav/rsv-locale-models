@@ -146,6 +146,8 @@ class History:
         if len(failed):
             adm = adm.copy()
             adm.loc[adm.index[-1], failed.index] = failed
+            if "US" in adm:   # the published total holds the failed numbers
+                adm.loc[adm.index[-1], "US"] += (failed - published[failed.index]).sum()
         adm = correction.raise_second_week(adm, hospitals.factors(self.hospitals, before, weeks_old=1))
         table = correction.table(first, released, adm, deadline)
         table = correction.use_hospitals(adm, table, hospitals.factors(self.hospitals, published), skip=failed.index)
