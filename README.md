@@ -30,6 +30,14 @@ Rico and the US, for the current week and the next three, as 23 quantiles. Model
 We also tried learning from older or foreign data: ER visits since 2022, CDC's RSV-NET since 2018, US and Canadian lab tests, and clinic reports from
 Japan. With only a few months of admissions this helped a lot; once a full year was available, it made the forecasts worse, so none of it is used.
 
+## Sample paths
+
+Along with the ranges, the hub gets 200 possible futures for each place and target (`paths.py`, settings under `[paths]`). Each week's 200 values are read off that week's
+range, so they hold the same forecast. How the weeks go together was learned from where the real numbers fell in our past forecasts' ranges: six
+correlations each for the states and the US (a Gaussian copula). The paths are added when the forecast is sent and not saved here; the same
+forecast always gives the same paths. `python -m localersv score` also compares them with other teams' paths: the whole path (energy score), the
+total, the highest week, and the differences between weeks (variogram score).
+
 ## No ready-made forecasting models
 
 We decided on December 29, 2026 not to use pretrained, general-purpose forecasting models such as Amazon's Chronos. Anyone can run those as they
