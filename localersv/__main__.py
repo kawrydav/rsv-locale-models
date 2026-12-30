@@ -1,4 +1,5 @@
-"""python -m localersv update | forecast [--date YYYY-MM-DD] | weekly [--practice FOLDER] | submit [--metadata-only] [--check]"""
+"""python -m localersv update | forecast [--date YYYY-MM-DD] | weekly [--practice FOLDER] | submit [--metadata-only] [--check]
+                   | score [YYYY-MM-DD]"""
 import argparse
 from datetime import datetime
 from pathlib import Path
@@ -19,7 +20,13 @@ def main():
     s = sub.add_parser("submit", help="send this week's saved forecast to the CDC hub as a pull request (needs RSV_PR_TOKEN)")
     s.add_argument("--metadata-only", action="store_true", help="send only the model metadata file")
     s.add_argument("--check", action="store_true", help="only check that the token can write to the fork")
+    c = sub.add_parser("score", help="provisional score of one round against all other teams (run update first)")
+    c.add_argument("round", nargs="?", help="the round's Saturday (default: the newest week with published numbers)")
     a = p.parse_args()
+    if a.cmd == "score":
+        from . import score
+        score.report(a.round)
+        return
     config = load_config()
     if a.cmd == "submit":
         gh = hub_pr.from_env()

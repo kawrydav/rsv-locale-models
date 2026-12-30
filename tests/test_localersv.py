@@ -383,3 +383,14 @@ def test_trouble_with_the_record_does_not_stop_the_forecast(tmp_path, monkeypatc
     with record.keep(tmp_path, tmp_path / "records", tmp_path / "none", {}):
         (tmp_path / "new.csv").write_text("2")
     assert (tmp_path / "new.csv").exists() and "CHECK: no record" in capsys.readouterr().out
+
+
+def test_round_score():
+    """A forecast that is right scores better than the baseline, one with too few places is left out, and unknown weeks are not scored."""
+    from localersv import score
+    day, places = pd.Timestamp("2026-12-26"), ["01", "02", "04", "05"]
+    truth = pd.DataFrame(100.0, index=[day - pd.Timedelta(weeks=1), day], columns=places)
+    index = pd.MultiIndex.from_product([places, range(4)])
+    table = lambda center: pd.DataFrame(center + np.linspace(-20, 20, len(score.LEVELS)) * np.ones((len(index), 1)), index=index, columns=score.LEVELS)
+    got = score.relative({score.BASELINE: table(150), "good": table(100), "few": table(100).loc[["01"]]}, truth, day, places, np.log1p)
+    assert list(got.index) == ["good", score.BASELINE] and got["good"] < 0.5 and got[score.BASELINE] == 1
