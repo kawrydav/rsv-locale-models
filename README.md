@@ -81,5 +81,4 @@ the neural network was used. The inputs themselves are not copied there.
 
 - **Data:** the RSV Forecast Hub's target data (CDC's NHSN and NSSP), US federal data in the public domain, downloaded at each run and not stored here.
 - **Forecasts** in `forecasts/` and those sent to the hub are released under CC-BY-4.0.
-- **Code:** Copyright (C) 2026 kawrydav. Free software under the GNU General Public License, version 3 or (at your option) any later version, with no
-  warranty. See [LICENSE](LICENSE).
+- **Code:** Copyright (c) 2026 kawrydav, released under the [MIT License](LICENSE).
